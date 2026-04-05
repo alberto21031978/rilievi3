@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GPL Survey - PDF Fix</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        :root {
+            --bg-main: #0f172a; --bg-card: #1e293b; --text-primary: #f1f5f9;
+            --text-secondary: #94a3b8; --primary-accent: #3b82f6;
+            --input-bg: #334155; --danger: #ef4444; --success: #16a34a; --warning: #f59e0b;
+        }
+
+        body { font-family: 'Segoe UI', sans-serif; background: var(--bg-main); margin: 0; padding: 10px; color: var(--text-primary); }
+        .card { max-width: 650px; margin: 10px auto; background: var(--bg-card); padding: 20px; border-radius: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); border: 1px solid #334155; }
+        
+        .header-app { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 2px solid var(--primary-accent); padding-bottom: 10px; }
+        h1 { font-size: 1.1rem; margin: 0; text-transform: uppercase; color: var(--primary-accent); }
+        
+        h3 { font-size: 0.8rem; color: var(--text-primary); margin-top: 20px; text-transform: uppercase; background: #2d3748; padding: 6px 10px; border-radius: 4px; }
+        
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .full { grid-column: span 2; }
+        
+        label { display: block; font-size: 0.7rem; font-weight: 700; margin-bottom: 4px; color: var(--text-secondary); }
+        input, textarea, select { width: 100%; padding: 10px; border: 1px solid #475569; border-radius: 6px; font-size: 14px; box-sizing: border-box; background: var(--input-bg); color: var(--text-primary); }
+
+        .btn-group { margin-top: 20px; display: grid; gap: 8px; }
+        button { border: none; padding: 14px; border-radius: 8px; font-weight: 800; cursor: pointer; text-transform: uppercase; transition: 0.2s; color: white; }
+        
+        .btn-gps { background: var(--primary-accent); }
+        .btn-save { background: var(--success); }
+        .btn-pdf { background: var(--warning); }
+        .btn-reset { background: transparent; border: 1px solid var(--danger); color: var(--danger); }
+
+        #preview { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 15px; }
+        .img-container { position: relative; aspect-ratio: 4/3; border-radius: 6px; overflow: hidden; border: 1px solid #475569; }
+        .thumb { width: 100%; height: 100%; object-fit: cover; }
+        .del-btn { position: absolute; top: 2px; right: 2px; background: var(--danger); border-radius: 50%; width: 20px; height: 20px; text-align: center; line-height: 20px; cursor: pointer; font-size: 12px; }
+        
+        #status { text-align: center; font-size: 11px; margin-top: 15px; color: var(--text-secondary); }
+        .loader { display: none; color: var(--warning); font-weight: bold; font-size: 0.8rem; text-align: center; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <div class="header-app">
+        <h1>GPL Survey Pro</h1>
+        <div style="font-size: 0.7rem; color: var(--success);">v2.5 PDF-FIX</div>
+    </div>
+
+    <div id="loader" class="loader">ATTENDI: Compressione immagini in corso...</div>
+
+    <div class="grid">
+        <div class="full"><label>Cliente</label><input type="text" id="cliente" placeholder="Nome o Ragione Sociale"></div>
+        <div><label>Tipo</label><select id="tipo"><option>Fuori Terra</option><option>Interrato</option></select></div>
+        <div><label>Capacità (L)</label><input type="number" id="capacita" placeholder="es. 1000"></div>
+    </div>
+
+    <h3>📍 Localizzazione</h3>
+    <input type="text" id="coords" readonly style="margin-bottom:5px; font-family: monospace;" placeholder="0.0000, 0.0000">
+    <button class="btn-gps" onclick="getLocation()">📍 Rileva GPS</button>
+
+    <h3>📏 Distanze Minime (mt)</h3>
+    <div class="grid">
+        <div><label>Fabbricati</label><input type="text" id="dist_fabb"></div>
+        <div><label>Confini</label><input type="text" id="dist_conf"></div>
+        <div><label>Alberature</label><input type="text" id="dist_alberi"></div>
+        <div><label>Linee Ele.</label><input type="text" id="dist_ele"></div>
+        <div class="full"><label>Note Sopralluogo</label><textarea id="note" rows="2"></textarea></div>
+    </div>
+
+    <h3>📸 Foto (Auto-Ridimensionate)</h3>
+    <input type="file" id="foto-input" accept="image/*" multiple onchange="handleFiles(event)">
+    <div id="preview"></div>
+
+    <div class="btn-group">
+        <button class="btn-save" onclick="saveData()">💾 Salva Bozza</button>
+        <button class="btn-pdf" onclick="generatePDF()">📄 Esporta PDF (Tutte Foto)</button>
+        <button class="btn-reset" onclick="resetForm()">⚠️ Reset Totale</button>
+    </div>
+    <p id="status"></p>
+</div>
+
+<script>
+    let images = [];
+    const MAX_WIDTH = 1000; // Ridotta leggermente per PDF più leggeri
+    const QUALITY = 0.6;    // Ridotta leggermente qualità per PDF più leggeri
+
+    function getLocation() {
+        navigator.geolocation.getCurrentPosition(p => {
+            document.getElementById('coords').value = `${p.coords.latitude.toFixed(6)}, ${p.coords.longitude.toFixed(6)}`;
+        }, () => alert("Abilitare GPS"));
+    }
+
+    async function handleFiles(e) {
+        const files = Array.from(e.target.files);
+        if(!files.length) return;
+        
+        document.getElementById('loader').style.display = 'block';
+        
+        for (let file of files) {
+            const compressed = await compressImage(file);
+            images.push(compressed);
+        }
+        
+        updateUI();
+        document.getElementById('loader').style.display = 'none';
+        document.getElementById('foto-input').value = '';
+    }
+
+    function compressImage(file) {
+        return new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.readAsDataURL(file);
+            reader.onload = (event) => {
+                const img = new Image();
+                img.src = event.target.result;
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    let width = img.width;
+                    let height = img.height;
+                    if (width > MAX_WIDTH) {
+                        height = Math.round((height * MAX_WIDTH) / width);
+                        width = MAX_WIDTH;
+                    }
+                    canvas.width = width;
+                    canvas.height = height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, width, height);
+                    resolve(canvas.toDataURL('image/jpeg', QUALITY));
+                };
+            };
+        });
+    }
+
+    function updateUI() {
+        const container = document.getElementById('preview');
+        container.innerHTML = images.map((src, i) => `
+            <div class="img-container">
+                <img src="${src}" class="thumb">
+                <div class="del-btn" onclick="images.splice(${i},1);updateUI()">×</div>
+            </div>`).join('');
+    }
+
+    function saveData() {
+        const data = {
+            cliente: document.getElementById('cliente').value,
+            tipo: document.getElementById('tipo').value,
+            capacita: document.getElementById('capacita').value,
+            coords: document.getElementById('coords').value,
+            dist_fabb: document.getElementById('dist_fabb').value,
+            dist_conf: document.getElementById('dist_conf').value,
+            dist_alberi: document.getElementById('dist_alberi').value,
+            dist_ele: document.getElementById('dist_ele').value,
+            note: document.getElementById('note').value,
+            images: images
+        };
+        try {
+            localStorage.setItem('gpl_v25_fix', JSON.stringify(data));
+            document.getElementById('status').innerText = "✅ Salvato (Bozza Compact)";
+        } catch(e) {
+            alert("Errore salvataggio locale. Troppe foto pesanti.");
+        }
+    }
+
+    function resetForm() {
+        if(confirm("Vuoi cancellare tutto?")) {
+            localStorage.removeItem('gpl_v25_fix');
+            location.reload();
+        }
+    }
+
+    // --- LOGICA PDF CORRETTA (FIX ESPORTAZIONE FOTO) ---
+    function generatePDF() {
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
+        const cliente = document.getElementById('cliente').value || 'REPORT';
+        const dateStr = new Date().toLocaleDateString();
+        
+        document.getElementById('status').innerText = "Generazione PDF in corso...";
+
+        // Pagina 1: Intestazione e Dati Tecnici
+        doc.setFillColor(15, 23, 42); doc.rect(0, 0, 210, 25, 'F');
+        doc.setTextColor(255, 255, 255); doc.setFontSize(14); doc.setFont(undefined, 'bold');
+        doc.text("SCHEDA RILIEVO TECNICO GPL", 10, 15);
+        
+        doc.setTextColor(0,0,0); doc.setFontSize(10); doc.setFont(undefined, 'normal');
+        let y = 35;
+        const info = [
+            ["CLIENTE:", cliente.toUpperCase()],
+            ["DATA RILIEVO:", dateStr],
+            ["IMPIANTO:", `${document.getElementById('tipo').value} ${document.getElementById('capacita').value} Litri`],
+            ["COORDINATE GPS:", document.getElementById('coords').value || "Non rilevate"],
+            ["DISTANZE (mt):", `Fabbricati: ${document.getElementById('dist_fabb').value} | Confini: ${document.getElementById('dist_conf').value} | Alberi: ${document.getElementById('dist_alberi').value} | Linee Ele.: ${document.getElementById('dist_ele').value}`]
+        ];
+        
+        info.forEach(r => { 
+            doc.setFont(undefined, 'bold'); doc.text(r[0], 10, y);
+            doc.setFont(undefined, 'normal'); doc.text(r[1], 50, y); 
+            y+=8; 
+        });
+
+        y+=5; doc.setFont(undefined, 'bold'); doc.text("NOTE E OSSERVAZIONI:", 10, y);
+        doc.setFont(undefined, 'normal'); doc.text(doc.splitTextToSize(document.getElementById('note').value || "Nessuna nota aggiuntiva.", 185), 10, y+6);
+
+        // --- Gestione Allegato Fotografico (Fixato) ---
+        if(images.length > 0) {
+            doc.addPage(); // Forza una nuova pagina per le foto
+            
+            // Parametri impaginazione foto
+            const imgW = 85;          // Larghezza immagine
+            const imgH = 65;          // Altezza immagine
+            const marginX = 15;       // Margine sinistro colonna 1
+            const marginX2 = 110;     // Margine sinistro colonna 2
+            const marginTop = 30;     // Margine superiore prima riga
+            const gapY = 10;          // Spazio verticale tra foto
+
+            let currentY = marginTop; // Coordinata Y attuale
+            let isFirstColumn = true; // Flag per gestire le due colonne
+
+            // Titolo Allegato
+            doc.setFontSize(12); doc.setFont(undefined, 'bold'); doc.setTextColor(15, 23, 42);
+            doc.text(`ALLEGATO FOTOGRAFICO - ${cliente} (${dateStr})`, 10, 20);
+            doc.setTextColor(0,0,0); doc.setFontSize(10); doc.setFont(undefined, 'normal');
+
+            images.forEach((imgData, index) => {
+                // Seleziona la colonna X
+                const currentX = isFirstColumn ? marginX : marginX2;
+                
+                // Inserisce l'immagine
+                try {
+                    doc.addImage(imgData, 'JPEG', currentX, currentY, imgW, imgH, undefined, 'FAST');
+                } catch(e) {
+                    doc.text(`[Errore foto ${index+1}]`, currentX, currentY + 30);
+                }
+
+                if (isFirstColumn) {
+                    // Passa alla seconda colonna (Y rimane invariata)
+                    isFirstColumn = false;
+                } else {
+                    // Fine della riga: incrementa Y e torna alla prima colonna
+                    currentY += imgH + gapY;
+                    isFirstColumn = true;
+                    
+                    // Controllo cambio pagina: se la prossima riga supera il limite, aggiungi pagina
+                    if (currentY + imgH > 270 && index < images.length - 1) {
+                        doc.addPage();
+                        currentY = marginTop; // Resetta Y
+                        isFirstColumn = true; // Riparte dalla prima colonna
+                        
+                        // Ripete Titolo Allegato su nuova pagina
+                        doc.setFontSize(12); doc.setFont(undefined, 'bold'); doc.setTextColor(15, 23, 42);
+                        doc.text(`ALLEGATO FOTOGRAFICO (cont.) - ${cliente}`, 10, 20);
+                        doc.setTextColor(0,0,0); doc.setFontSize(10); doc.setFont(undefined, 'normal');
+                    }
+                }
+            });
+        }
+
+        doc.save(`Rilievo_${cliente.replace(/\s+/g, '_')}_${dateStr.replace(/\//g, '-')}.pdf`);
+        document.getElementById('status').innerText = "✅ PDF Generato (Verifica tutte le foto).";
+    }
+
+    window.onload = () => {
+        const saved = localStorage.getItem('gpl_v25_fix');
+        if(saved) {
+            const d = JSON.parse(saved);
+            Object.keys(d).forEach(k => { if(k!=='images' && document.getElementById(k)) document.getElementById(k).value = d[k]; });
+            images = d.images || [];
+            updateUI();
+        }
+    };
+</script>
+</body>
+</html>
